@@ -1,29 +1,30 @@
-name: Fill Missing Fields
+name: Fill Missing Fields V2
 
 on:
   workflow_dispatch:
   push:
 
 jobs:
-  fill:
+  batch1:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      
-      - name: Install deps
-        run: pip install akshare baostock pandas tqdm
-      
-      - name: Run field filler
-        run: python3 filler.py
-      
-      - name: Upload results
-        uses: actions/upload-artifact@v4
-        with:
-          name: field-results
-          path: results.json
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install akshare baostock pandas tqdm
+      - run: python3 filler.py --start 0 --end 120
+      - uses: actions/upload-artifact@v4
+        with: {name: results-1, path: results_0_120.json}
+
+  batch2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install akshare baostock pandas tqdm
+      - run: python3 filler.py --start 120 --end 240
+      - uses: actions/upload-artifact@v4
+        with: {name: results-2, path: results_120_240.json}

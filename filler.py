@@ -380,94 +380,111 @@ def get_drawdown_after_peak(code, peak_date_str):
 # ============================================================
 # 主流程
 # ============================================================
-def main():
+def main(start_idx=0, end_idx=None):
     import baostock as bs
     from tqdm import tqdm
+    
+    stocks = STOCKS[start_idx:end_idx] if end_idx else STOCKS[start_idx:]
+    output_file = f"results_{start_idx}_{end_idx or len(STOCKS)}.json"
     
     # 登录baostock
     lg = bs.login()
     if lg.error_code != '0':
         print(f"❌ Baostock登录失败: {lg.error_msg}")
         return
-    print(f"🔑 Baostock: OK | 📋 {len(STOCKS)}只标的 | ⏱️ 预计{len(STOCKS)*INTERVAL/60:.0f}分钟\n")
+    print(f"🔑 Baostock: OK | 📋 {len(stocks)}只 ({start_idx}-{end_idx or len(STOCKS)}) | ⏱️ 预计{len(stocks)*INTERVAL*3/60:.0f}分钟\n")
     
     results = []
-    stats = {"cap":0, "concept":0, "fund":0, "inflow":0, "dd":0}
+    stats = {"cap":0, "concept":0, "fund":0, "inflow":0}
     
-    for i, s in enumerate(tqdm(STOCKS, desc="拉取中")):
+    for i, s in enumerate(tqdm(stocks, desc="拉取中")):
         code, name, month = s['code'], s['name'], s['month']
         start_date, peak_date = s['start_date'], s['peak_date']
         
         result = {"code": code, "name": name, "month": month}
         
-        # 1. 流通市值
-        cap = get_float_cap(code)
+        # 1. 流通市值 (with timeout wrapper)
+        cap = safe_call(get_float_cap, code, timeout=20)
         result["float_market_cap"] = cap
         result["float_cap_range"] = classify_cap(cap)
         if cap: stats["cap"] += 1
         time.sleep(INTERVAL)
         
         # 2. 所属概念
-        concepts = get_concepts(code)
+        concepts = safe_call(get_concepts, code, timeout=15)
         result["concepts"] = concepts
         if concepts: stats["concept"] += 1
-        time.sleep(INTERVAL * 0.5)  # 雪球快一些
+        time.sleep(INTERVAL * 0.5)
         
         # 3+4. 资金流向
-        dom, net_in = get_fund_flow(code, start_date)
+        dom, net_in = safe_call(get_fund_flow, code, start_date, timeout=25)
         result["fund_dominant_type"] = dom
         result["pre_10_net_inflow"] = net_in
         if dom: stats["fund"] += 1
         if net_in is not None: stats["inflow"] += 1
         time.sleep(INTERVAL)
         
-        # 5. 见顶回撤
-        dd = get_drawdown_after_peak(code, peak_date)
-        result["max_drawdown_after_peak"] = dd
-        if dd is not None: stats["dd"] += 1
-        
         results.append(result)
         
-        # 每10只保存 + 每BATCH只休息
+        # 每10只保存
         if (i+1) % 10 == 0:
-            with open(OUTPUT_FILE, 'w') as f:
+            with open(output_file, 'w') as f:
                 json.dump(results, f, ensure_ascii=False, indent=2)
         if (i+1) % BATCH == 0 and i > 0:
             time.sleep(BATCH_REST)
     
-    # 最终保存
-    with open(OUTPUT_FILE, 'w') as f:
+    with open(output_file, 'w') as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
     
     bs.logout()
     
-    # 汇总
-    n = len(STOCKS)
+    n = len(stocks)
     print(f"\n{'='*50}")
-    print(f"✅ 完成！")
-    print(f"  流通市值: {stats['cap']}/{n} ({stats['cap']/n*100:.0f}%)")
-    print(f"  所属概念: {stats['concept']}/{n} ({stats['concept']/n*100:.0f}%)")
-    print(f"  资金类型: {stats['fund']}/{n} ({stats['fund']/n*100:.0f}%)")
-    print(f"  净流入:   {stats['inflow']}/{n} ({stats['inflow']/n*100:.0f}%)")
-    print(f"  见顶回撤: {stats['dd']}/{n} ({stats['dd']/n*100:.0f}%)")
-    print(f"\n📥 下载: {OUTPUT_FILE}")
+    print(f"✅ 完成！{start_idx}-{end_idx or len(STOCKS)}")
+    print(f"  流通市值: {stats['cap']}/{n}")
+    print(f"  所属概念: {stats['concept']}/{n}")
+    print(f"  资金类型: {stats['fund']}/{n}")
+    print(f"  净流入:   {stats['inflow']}/{n}")
+    print(f"\n📥 {output_file}")
     
-    # 验证西藏天路
-    for r in results:
-        if r['code'] == '600326' and r['month'] == '2025-07':
-            print(f"\n🔍 验证-西藏天路(600326) 2025-07:")
-            for k, v in r.items():
-                if k not in ('code','name','month'):
-                    print(f"  {k}: {v}")
-            break
+    # 验证第一只
+    r = results[0]
+    print(f"\n🔍 {r['code']} {r['name']} ({r['month']}):")
+    for k, v in r.items():
+        if k not in ('code','name','month'):
+            print(f"  {k}: {v}")
+
+
+def safe_call(func, *args, timeout=20):
+    """带超时的安全调用"""
+    import signal
+    def handler(signum, frame):
+        raise TimeoutError("API timeout")
+    try:
+        old = signal.signal(signal.SIGALRM, handler)
+        signal.alarm(timeout)
+        result = func(*args)
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+        return result
+    except (TimeoutError, Exception):
+        signal.alarm(0)
+        return None if func != get_fund_flow else (None, None)
+
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--start', type=int, default=0)
+    parser.add_argument('--end', type=int, default=None)
+    args = parser.parse_args()
+    
     print("📦 检查依赖...")
     try:
         import akshare, baostock, pandas
         from tqdm import tqdm
         print("✅ 依赖OK\n")
-        main()
+        main(args.start, args.end)
     except ImportError as e:
         print(f"❌ 缺少依赖: {e}")
-        print("请先运行: !pip install akshare baostock pandas tqdm -q")
+        print("请先运行: pip install akshare baostock pandas tqdm")
