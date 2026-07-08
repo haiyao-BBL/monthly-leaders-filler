@@ -16,9 +16,9 @@ import json, time, sys, os
 from datetime import datetime, timedelta
 
 OUTPUT_FILE = "results.json"
-INTERVAL = 2.5
+INTERVAL = 1.5
 BATCH = 30
-BATCH_REST = 12
+BATCH_REST = 8
 
 # ============================================================
 # 240只标的数据（嵌入，无需外部文件）
